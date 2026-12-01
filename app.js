@@ -33,6 +33,10 @@ const db = getFirestore(app);
 
 let currentUser = null;   // Firebase Auth user
 let currentStaff = null;  // { name, teamId, role } from Firestore staff/{uid}
+const ADMIN_EMAIL = 'dlsqh814@naver.com';
+const isAdmin = () => currentUser?.email === ADMIN_EMAIL;
+let viewTeamId = '';        // 지금 보고 있는 병원(팀 코드)
+let viewHospitalName = '';  // 보고서 제목에 쓸 병원명
 
 /* ---------------------------------------------------------
    공용 유틸
@@ -300,6 +304,26 @@ async function loadHospitalOptions() {
   }
 }
 
+async function setupAdminSwitcher() {
+  const sel = $('adminHospital');
+  if (!isAdmin()) { sel.classList.add('hidden'); return; }
+  try {
+    const snap = await getDocs(collection(db, 'hospitalNames'));
+    const list = snap.docs.map(d => ({ id: d.id, name: d.data().name }));
+    sel.innerHTML = list.map(h =>
+      `<option value="${esc(h.id)}" ${h.id === viewTeamId ? 'selected' : ''}>${esc(h.name)}</option>`).join('');
+    sel.dataset.names = JSON.stringify(Object.fromEntries(list.map(h => [h.id, h.name])));
+    sel.classList.remove('hidden');
+  } catch (e) { sel.classList.add('hidden'); }
+}
+$('adminHospital').addEventListener('change', (e) => {
+  const names = JSON.parse(e.target.dataset.names || '{}');
+  viewTeamId = e.target.value;
+  viewHospitalName = names[viewTeamId] || '';
+  teamCache = [];
+  switchTab('daily');
+});
+
 async function loadStaffProfile() {
   const snap = await getDoc(doc(db, 'staff', currentUser.uid));
   if (!snap.exists()) {
@@ -317,6 +341,9 @@ async function loadStaffProfile() {
       if (h.exists()) currentStaff.hospitalName = h.data().name;
     } catch (e) { /* 규칙 미게시 시 무시 */ }
   }
+    viewTeamId = currentStaff.teamId;
+  viewHospitalName = currentStaff.hospitalName || '';
+  await setupAdminSwitcher();
   // 기존 가입자는 로그인 시 자기 이름을 자동으로 선점해 둡니다 (이후 같은 이름의 가입을 막기 위함)
   try {
     const cref = staffNameRef(currentStaff.name);
@@ -340,7 +367,7 @@ async function loadStaffProfile() {
 
   // 팀장에게만 "팀 전체 현황" 탭 노출
   const teamTabBtn = $('tab-team-overview');
-  teamTabBtn.classList.toggle('hidden', currentStaff.role !== 'lead');
+  teamTabBtn.classList.toggle('hidden', currentStaff.role !== 'lead' && !isAdmin());
 
   initDailyControls();
   mountRegVisit();
@@ -397,6 +424,7 @@ function isMine(p) {
     (currentStaff && normName(p.staffName) === normName(currentStaff.name));
 }
 function isLeadOf(p) {
+  if (isAdmin()) return true;
   return currentStaff?.role === 'lead' && p.teamId === currentStaff.teamId;
 }
 function staffLine(p) {
@@ -1510,7 +1538,7 @@ function initDailyControls() {
   $('dailyReporter').value = reporter;
   const scope = $('dailyScope');
   scope.innerHTML = '<option value="mine">내 고객 기준</option>' +
-    (currentStaff.role === 'lead' ? '<option value="team">팀 전체</option>' : '');
+    (currentStaff.role === 'lead' || isAdmin() ? '<option value="team">팀 전체</option>' : '');
 }
 
 function buildReportText() {
@@ -1546,7 +1574,7 @@ function buildReportText() {
     .forEach(c => setClaim(`${c.patientName}(${c.ownerKey})`, '청구예정'));
   const claims = Array.from(claimMap, ([k, st]) => `${k} - ${st}`);
 
-    const hospital = currentStaff.hospitalName || '';
+    const hospital = viewHospitalName;
   const text = [
     `★${hospital ? hospital + ' ' : ''}일일 보험조회현황★`,
     `─ ${pad2(d.getMonth() + 1)}월/${pad2(d.getDate())}일 (${WEEKDAYS[d.getDay()]}) ─ ${reporter}`,
@@ -1582,7 +1610,7 @@ async function renderDailyReport() {
     const q = query(
       collectionGroup(db, 'visits'),
       where('visitDateKey', '==', key),
-      scope === 'team' ? where('teamId', '==', currentStaff.teamId) : where('staffName', '==', currentStaff.name)
+      scope === 'team' ? where('teamId', '==', viewTeamId) : where('staffName', '==', currentStaff.name)
     );
     const snap = await getDocs(q);
     // 다른 담당자 고객에 남긴 코멘트도 함께 집계 (실패해도 방문 기록 집계는 그대로 보여줍니다)
@@ -1591,7 +1619,7 @@ async function renderDailyReport() {
       const cq = query(
         collectionGroup(db, 'comments'),
         where('dateKey', '==', key),
-        scope === 'team' ? where('authorTeamId', '==', currentStaff.teamId) : where('authorUid', '==', currentUser.uid)
+        scope === 'team' ? where('authorTeamId', '==', viewTeamId) : where('authorUid', '==', currentUser.uid)
       );
       comments = (await getDocs(cq)).docs.map(d => d.data());
     } catch (err) {
@@ -1773,14 +1801,14 @@ $('teamOverviewBody').addEventListener('input', (e) => {
 
 async function renderTeamOverview() {
   const wrap = $('teamOverviewBody');
-  if (currentStaff.role !== 'lead') {
+   if (currentStaff.role !== 'lead' && !isAdmin()) {
     wrap.innerHTML = `<p class="text-sm text-gray-500 p-6 text-center">팀장 권한이 필요한 화면입니다.</p>`;
     return;
   }
   wrap.innerHTML = `<p class="text-sm text-gray-500 p-6 text-center">불러오는 중...</p>`;
 
   try {
-    const q = query(collection(db, 'patients'), where('teamId', '==', currentStaff.teamId));
+    const q = query(collection(db, 'patients'), where('teamId', '==', viewTeamId));
     const snap = await getDocs(q);
     teamCache = snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
