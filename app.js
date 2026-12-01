@@ -256,17 +256,29 @@ setupForm.addEventListener('submit', async (e) => {
     }
   }
 
-  // 최초 가입자는 기본 role 'staff'로 생성됩니다.
-  // 팀장(role: 'lead') 권한은 Firebase 콘솔 > Firestore > staff/{uid} 문서에서
-  // 관리자가 직접 role 필드를 'lead'로 수정해야 부여됩니다 (보안상 셀프 승격 방지).
-  await setDoc(doc(db, 'staff', currentUser.uid), {
-    name,
-    teamId,
-    role: 'staff',
-    email: currentUser.email
-  });
+ const password = $('setup-password').value;
+  if (!password) { alert('병원 가입 비밀번호를 입력해주세요.'); return; }
 
-  await loadStaffProfile();
+  try {
+    const idToken = await currentUser.getIdToken();
+    const res = await fetch('/api/join-hospital', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken, teamId, password, name })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      await deleteDoc(claimRef).catch(() => {});
+      alert(data.error || '가입에 실패했습니다.');
+      return;
+    }
+  } catch (err) {
+    await deleteDoc(claimRef).catch(() => {});
+    alert('가입 처리 중 오류가 발생했습니다.');
+    return;
+  }
+
+   await loadStaffProfile();
 });
 
 onAuthStateChanged(auth, async (user) => {
@@ -291,6 +303,13 @@ async function loadStaffProfile() {
     return;
   }
   currentStaff = snap.data();
+
+    if (!currentStaff.hospitalName) {
+    try {
+      const h = await getDoc(doc(db, 'hospitalNames', currentStaff.teamId));
+      if (h.exists()) currentStaff.hospitalName = h.data().name;
+    } catch (e) { /* 규칙 미게시 시 무시 */ }
+  }
   // 기존 가입자는 로그인 시 자기 이름을 자동으로 선점해 둡니다 (이후 같은 이름의 가입을 막기 위함)
   try {
     const cref = staffNameRef(currentStaff.name);
@@ -1520,8 +1539,9 @@ function buildReportText() {
     .forEach(c => setClaim(`${c.patientName}(${c.ownerKey})`, '청구예정'));
   const claims = Array.from(claimMap, ([k, st]) => `${k} - ${st}`);
 
+    const hospital = currentStaff.hospitalName || '';
   const text = [
-    '★서울연세병원 일일 보험조회현황★',
+    `★${hospital ? hospital + ' ' : ''}일일 보험조회현황★`,
     `─ ${pad2(d.getMonth() + 1)}월/${pad2(d.getDate())}일 (${WEEKDAYS[d.getDay()]}) ─ ${reporter}`,
     `총원 : ${total}명`,
     `신규조회 : ${pad2(newCnt)}명`,
