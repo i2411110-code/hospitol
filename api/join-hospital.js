@@ -1,17 +1,21 @@
 import admin from 'firebase-admin';
 import crypto from 'crypto';
 
-if (!admin.apps.length) {
-  admin.initializeApp({
-    credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT))
-  });
+function getAdminApp() {
+  if (admin.apps.length) return admin.app();
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT_KEY;
+  if (!raw) throw new Error('FIREBASE_SERVICE_ACCOUNT_KEY 환경변수가 없습니다.');
+  return admin.initializeApp({ credential: admin.credential.cert(JSON.parse(raw)) });
 }
-const db = admin.firestore();
+
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'POST only' });
   try {
+    getAdminApp();
+    const db = admin.firestore();
+
     const { idToken, teamId, password, name } = req.body || {};
     if (!idToken || !teamId || !password || !name) {
       return res.status(400).json({ error: '입력값이 부족합니다.' });
@@ -27,7 +31,7 @@ export default async function handler(req, res) {
     }
 
     const a = Buffer.from(sha(`${teamId}|${password}`));
-    const b = Buffer.from(secret.data().passwordHash);
+    const b = Buffer.from(String(secret.data().passwordHash || '').trim());
     if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
       return res.status(403).json({ error: '병원 비밀번호가 올바르지 않습니다.' });
     }
