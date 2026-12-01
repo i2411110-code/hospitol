@@ -220,14 +220,8 @@ setupForm.addEventListener('submit', async (e) => {
   let teamId = $('setup-teamId').value.trim();
   if (!name) return;
 
-  // 팀 명단(staffRoster)에 이름이 있으면 팀 코드를 자동 적용 → 기존 고객 기록이 이름으로 자동 연결됨
-  try {
-    const rosterSnap = await getDoc(doc(db, 'staffRoster', name));
-    if (rosterSnap.exists()) teamId = rosterSnap.data().teamId;
-  } catch (err) { /* 명단 조회 실패 시 직접 입력한 값 사용 */ }
-
   if (!teamId) {
-    alert('팀 명단에서 이름을 찾지 못했습니다. 팀 코드를 직접 입력해주세요.');
+    alert('병원을 선택해주세요.');
     return;
   }
 
@@ -294,12 +288,25 @@ onAuthStateChanged(auth, async (user) => {
   await loadStaffProfile();
 });
 
+async function loadHospitalOptions() {
+  const sel = $('setup-teamId');
+  try {
+    const snap = await getDocs(collection(db, 'hospitalNames'));
+    const list = snap.docs.map(d => ({ id: d.id, name: d.data().name }));
+    sel.innerHTML = '<option value="">병원을 선택하세요</option>' +
+      list.map(h => `<option value="${esc(h.id)}">${esc(h.name)}</option>`).join('');
+  } catch (err) {
+    sel.innerHTML = '<option value="">병원 목록을 불러오지 못했습니다</option>';
+  }
+}
+
 async function loadStaffProfile() {
   const snap = await getDoc(doc(db, 'staff', currentUser.uid));
   if (!snap.exists()) {
-    // 최초 로그인 -> 이름/팀 코드 입력 화면
+    // 최초 로그인 -> 병원 선택 + 이름 + 비밀번호 입력 화면
     appRoot.classList.add('hidden');
     setupView.classList.remove('hidden');
+    loadHospitalOptions();
     return;
   }
   currentStaff = snap.data();
